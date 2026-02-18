@@ -1,14 +1,15 @@
 """Simulated ONTAP cluster data model.
 
 Generates a realistic two-node cluster with aggregates, volumes, SVMs,
-disks, and LIFs.  Values are seeded deterministically so restarts produce
-the same topology, but performance counters and EMS events vary over time.
+disks, LIFs, shelves, and SnapMirror relationships.  Values are seeded
+deterministically so restarts produce the same topology, but performance
+counters and EMS events vary over time.
 """
 
+import math
 import random
 import time
 import uuid as _uuid
-from dataclasses import dataclass, field
 from typing import Optional
 
 
@@ -505,8 +506,6 @@ _start_time = time.time()
 def _jitter(base: float, pct: float = 0.15) -> float:
     """Return base +/- pct with time-varying noise."""
     t = time.time() - _start_time
-    # slow sine drift + random jitter
-    import math
     drift = math.sin(t / 60) * base * pct * 0.5
     noise = _rng.gauss(0, base * pct * 0.5)
     return max(0, base + drift + noise)
@@ -557,5 +556,245 @@ def volume_counters(vol: dict) -> dict:
             {"name": "read_data", "value": int(_jitter(base_throughput * 0.6))},
             {"name": "write_data", "value": int(_jitter(base_throughput * 0.35))},
             {"name": "total_data", "value": int(_jitter(base_throughput))},
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# SnapMirror relationships
+# ---------------------------------------------------------------------------
+
+SNAPMIRROR_RELATIONSHIPS = [
+    {
+        "uuid": _uuid5("snapmirror-vol_data01"),
+        "source": {
+            "path": "svm_prod:vol_data01",
+            "svm": {"name": "svm_prod", "uuid": _uuid5("svm_prod")},
+            "cluster": {"name": CLUSTER_NAME, "uuid": CLUSTER_UUID},
+        },
+        "destination": {
+            "path": "svm_dr:vol_data01_mirror",
+            "svm": {"name": "svm_dr", "uuid": _uuid5("svm_dr")},
+            "cluster": {"name": CLUSTER_NAME, "uuid": CLUSTER_UUID},
+        },
+        "state": "snapmirrored",
+        "policy": {"name": "MirrorAllSnapshots", "type": "async"},
+        "healthy": True,
+        "transfer_schedule": {"name": "hourly"},
+        "lag_time": "PT1H5M",  # ISO 8601 duration
+        "transfer": {
+            "state": "success",
+            "bytes_transferred": 536_870_912,
+            "total_duration": "PT45S",
+            "end_time": None,  # filled dynamically
+        },
+        "exported_snapshot": "hourly.2026-02-18_1400",
+    },
+]
+
+
+def snapmirror_relationships() -> list[dict]:
+    """Return SnapMirror relationships with dynamic timestamps."""
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    results = []
+    for rel in SNAPMIRROR_RELATIONSHIPS:
+        r = {**rel}
+        r["transfer"] = {**rel["transfer"]}
+        r["transfer"]["end_time"] = (now - timedelta(minutes=int(_jitter(65, 0.3)))).isoformat()
+        lag_minutes = int(_jitter(65, 0.3))
+        r["lag_time"] = f"PT{lag_minutes}M"
+        results.append(r)
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Disk shelves
+# ---------------------------------------------------------------------------
+
+SHELVES = [
+    {
+        "uid": _uuid5("shelf-0a.0"),
+        "id": "1",
+        "name": "1.0",
+        "serial_number": "SHF0120238765",
+        "model": "DS2246",
+        "module_type": "iom6",
+        "state": "ok",
+        "connection_type": "sas",
+        "disk_count": 28,
+        "paths": [
+            {"name": f"0a.{NODES[0]['name']}", "node": {"name": NODES[0]["name"]}},
+        ],
+        "bays": [{"id": i, "has_disk": True, "type": "single_disk", "state": "ok"} for i in range(28)],
+        "frus": {
+            "fans": [
+                {"id": 1, "state": "ok", "rpm": 3100, "location": "rear left"},
+                {"id": 2, "state": "ok", "rpm": 3050, "location": "rear right"},
+                {"id": 3, "state": "ok", "rpm": 3080, "location": "rear center"},
+                {"id": 4, "state": "ok", "rpm": 3120, "location": "front left"},
+            ],
+            "power_supplies": [
+                {"id": 1, "state": "ok", "model": "PSU-580W", "firmware_version": "020F", "location": "left"},
+                {"id": 2, "state": "ok", "model": "PSU-580W", "firmware_version": "020F", "location": "right"},
+            ],
+            "temperature_sensors": [
+                {"id": 1, "threshold": {"high": {"critical": 52}, "low": {"critical": 0}},
+                 "ambient": True, "location": "inlet left"},
+                {"id": 2, "threshold": {"high": {"critical": 52}, "low": {"critical": 0}},
+                 "ambient": True, "location": "inlet right"},
+                {"id": 3, "threshold": {"high": {"critical": 70}, "low": {"critical": 0}},
+                 "ambient": False, "location": "outlet"},
+                {"id": 4, "threshold": {"high": {"critical": 70}, "low": {"critical": 0}},
+                 "ambient": False, "location": "internal"},
+            ],
+            "io_modules": [
+                {"id": 1, "state": "ok", "firmware_version": "0191", "location": "A"},
+                {"id": 2, "state": "ok", "firmware_version": "0191", "location": "B"},
+            ],
+        },
+    },
+    {
+        "uid": _uuid5("shelf-0b.0"),
+        "id": "2",
+        "name": "2.0",
+        "serial_number": "SHF0120238766",
+        "model": "DS2246",
+        "module_type": "iom6",
+        "state": "ok",
+        "connection_type": "sas",
+        "disk_count": 28,
+        "paths": [
+            {"name": f"0b.{NODES[1]['name']}", "node": {"name": NODES[1]["name"]}},
+        ],
+        "bays": [{"id": i, "has_disk": True, "type": "single_disk", "state": "ok"} for i in range(28)],
+        "frus": {
+            "fans": [
+                {"id": 1, "state": "ok", "rpm": 3090, "location": "rear left"},
+                {"id": 2, "state": "ok", "rpm": 3060, "location": "rear right"},
+                {"id": 3, "state": "ok", "rpm": 3070, "location": "rear center"},
+                {"id": 4, "state": "ok", "rpm": 3110, "location": "front left"},
+            ],
+            "power_supplies": [
+                {"id": 1, "state": "ok", "model": "PSU-580W", "firmware_version": "020F", "location": "left"},
+                {"id": 2, "state": "ok", "model": "PSU-580W", "firmware_version": "020F", "location": "right"},
+            ],
+            "temperature_sensors": [
+                {"id": 1, "threshold": {"high": {"critical": 52}, "low": {"critical": 0}},
+                 "ambient": True, "location": "inlet left"},
+                {"id": 2, "threshold": {"high": {"critical": 52}, "low": {"critical": 0}},
+                 "ambient": True, "location": "inlet right"},
+                {"id": 3, "threshold": {"high": {"critical": 70}, "low": {"critical": 0}},
+                 "ambient": False, "location": "outlet"},
+                {"id": 4, "threshold": {"high": {"critical": 70}, "low": {"critical": 0}},
+                 "ambient": False, "location": "internal"},
+            ],
+            "io_modules": [
+                {"id": 1, "state": "ok", "firmware_version": "0191", "location": "A"},
+                {"id": 2, "state": "ok", "firmware_version": "0191", "location": "B"},
+            ],
+        },
+    },
+]
+
+
+def shelf_with_live_temps(shelf: dict) -> dict:
+    """Return shelf data with jittered temperature readings."""
+    s = {**shelf}
+    s["frus"] = {**shelf["frus"]}
+    temps = []
+    for sensor in shelf["frus"]["temperature_sensors"]:
+        t = {**sensor}
+        base = 24 if sensor["ambient"] else 38
+        t["temperature"] = round(_jitter(base, 0.08), 1)
+        temps.append(t)
+    s["frus"]["temperature_sensors"] = temps
+    fans = []
+    for fan in shelf["frus"]["fans"]:
+        f = {**fan}
+        f["rpm"] = int(_jitter(fan["rpm"], 0.03))
+        fans.append(f)
+    s["frus"]["fans"] = fans
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Additional counter table generators
+# ---------------------------------------------------------------------------
+
+def disk_counters(disk: dict) -> dict:
+    is_data = disk["container_type"] == "aggregate"
+    base_busy = 25 if is_data else 2
+    return {
+        "id": disk["name"],
+        "properties": [
+            {"name": "disk.name", "value": disk["name"]},
+            {"name": "node.name", "value": disk["node"]},
+        ],
+        "counters": [
+            {"name": "disk_busy", "value": int(_jitter(base_busy))},
+            {"name": "user_read_blocks", "value": int(_jitter(5000 if is_data else 50))},
+            {"name": "user_write_blocks", "value": int(_jitter(3000 if is_data else 20))},
+            {"name": "cp_read_blocks", "value": int(_jitter(800 if is_data else 5))},
+            {"name": "io_pending", "value": int(_jitter(2 if is_data else 0))},
+            {"name": "average_latency", "value": int(_jitter(1200 if is_data else 400))},
+        ],
+    }
+
+
+def aggregate_counters(aggr: dict) -> dict:
+    is_root = aggr["name"].startswith("aggr0")
+    base_busy = 8 if is_root else 30
+    return {
+        "id": aggr["uuid"],
+        "properties": [
+            {"name": "aggregate.name", "value": aggr["name"]},
+            {"name": "node.name", "value": aggr["node"]},
+        ],
+        "counters": [
+            {"name": "disk_busy", "value": int(_jitter(base_busy))},
+            {"name": "total_transfers", "value": int(_jitter(800 if not is_root else 50))},
+            {"name": "user_reads", "value": int(_jitter(400 if not is_root else 20))},
+            {"name": "user_writes", "value": int(_jitter(350 if not is_root else 15))},
+            {"name": "cp_reads", "value": int(_jitter(50 if not is_root else 5))},
+            {"name": "total_data", "value": int(_jitter(20_971_520 if not is_root else 512_000))},
+        ],
+    }
+
+
+def lif_counters(lif: dict) -> dict:
+    is_data = "data_nfs" in lif.get("services", []) or "data_cifs" in lif.get("services", [])
+    base_bytes = 10_485_760 if is_data else 102_400
+    return {
+        "id": lif["uuid"],
+        "properties": [
+            {"name": "lif.name", "value": lif["name"]},
+            {"name": "node.name", "value": lif["location"]["node"]["name"]},
+            {"name": "svm.name", "value": lif["svm"]["name"]},
+        ],
+        "counters": [
+            {"name": "recv_data", "value": int(_jitter(base_bytes * 0.6))},
+            {"name": "sent_data", "value": int(_jitter(base_bytes * 0.4))},
+            {"name": "recv_errors", "value": 0},
+            {"name": "sent_errors", "value": 0},
+            {"name": "recv_packets", "value": int(_jitter(8000 if is_data else 100))},
+            {"name": "sent_packets", "value": int(_jitter(6000 if is_data else 80))},
+        ],
+    }
+
+
+def wafl_counters(node_name: str) -> dict:
+    return {
+        "id": node_name,
+        "properties": [
+            {"name": "node.name", "value": node_name},
+        ],
+        "counters": [
+            {"name": "reads_from_cache", "value": int(_jitter(12000))},
+            {"name": "reads_from_disk", "value": int(_jitter(3000))},
+            {"name": "reads_from_external_cache", "value": int(_jitter(500))},
+            {"name": "cp_count", "value": int(_jitter(150, 0.1))},
+            {"name": "wafl_memory_used", "value": int(_jitter(72, 0.05))},  # percent
+            {"name": "wafl_memory_free", "value": int(_jitter(28, 0.05))},
         ],
     }

@@ -4,7 +4,14 @@ services:
     container_name: ontap-mock
     ports:
       - "8443:8443"
+    volumes:
+      # Mount audit logs so Filebeat can read them
+      - ontap-audit:/data/audit
     environment:
+      API_PORT: "8443"
+      API_TLS: ${API_TLS:-true}
+      API_USER: ${API_USER:-admin}
+      API_PASS: ${API_PASS:-netapp123}
       # Point syslog at a Logstash/Elastic Agent on the Docker host
       SYSLOG_TARGET_HOST: ${SYSLOG_TARGET_HOST:-}
       SYSLOG_TARGET_PORT: ${SYSLOG_TARGET_PORT:-5514}
@@ -13,5 +20,11 @@ services:
       SYSLOG_ROUTINE_INTERVAL: ${SYSLOG_ROUTINE_INTERVAL:-10}
       # Probability of an alert-level event per cycle (0.0-1.0)
       SYSLOG_ALERT_PROBABILITY: ${SYSLOG_ALERT_PROBABILITY:-0.05}
-      API_PORT: "8443"
+      # Audit log settings
+      AUDIT_LOG_DIR: /data/audit
+      AUDIT_LOG_INTERVAL: ${AUDIT_LOG_INTERVAL:-15}
+      AUDIT_EVENTS_PER_CYCLE: ${AUDIT_EVENTS_PER_CYCLE:-5}
     restart: unless-stopped
+
+volumes:
+  ontap-audit:
