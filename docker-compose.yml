@@ -1,0 +1,17 @@
+services:
+  ontap-mock:
+    build: .
+    container_name: ontap-mock
+    ports:
+      - "8443:8443"
+    environment:
+      # Point syslog at a Logstash/Elastic Agent on the Docker host
+      SYSLOG_TARGET_HOST: ${SYSLOG_TARGET_HOST:-}
+      SYSLOG_TARGET_PORT: ${SYSLOG_TARGET_PORT:-5514}
+      SYSLOG_FORMAT: ${SYSLOG_FORMAT:-legacy-netapp}
+      # How often routine events fire (seconds)
+      SYSLOG_ROUTINE_INTERVAL: ${SYSLOG_ROUTINE_INTERVAL:-10}
+      # Probability of an alert-level event per cycle (0.0-1.0)
+      SYSLOG_ALERT_PROBABILITY: ${SYSLOG_ALERT_PROBABILITY:-0.05}
+      API_PORT: "8443"
+    restart: unless-stopped
